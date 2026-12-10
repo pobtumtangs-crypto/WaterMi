@@ -90,6 +90,40 @@ const badge = (status, score) => {
     score === undefined ? STATUS[safe].label : `${score} · ${STATUS[safe].label}`);
 };
 
+// ---------- motion helpers (no-ops without requestAnimationFrame or with reduced motion) ----------
+
+const motionOK = () => typeof requestAnimationFrame === 'function'
+  && !(typeof window.matchMedia === 'function' && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
+const lastNumbers = new Map();
+
+// Shows `finalText` at once, then (if allowed) counts from the previous number for `key` up to `to`.
+function countTo(node, key, to, finalText, fromDefault) {
+  const from = lastNumbers.has(key) ? lastNumbers.get(key) : fromDefault;
+  if (Number.isFinite(to)) lastNumbers.set(key, to);
+  node.textContent = finalText;
+  if (!Number.isFinite(to) || !Number.isFinite(from) || from === to || !motionOK()) return;
+  const decimals = (String(to).split('.')[1] || '').length;
+  const suffix = finalText.slice(String(to).length);
+  let start = null;
+  const step = (now) => {
+    if (start === null) start = now;
+    const p = Math.min(1, (now - start) / 700);
+    const eased = 1 - (1 - p) ** 4;
+    node.textContent = p < 1 ? `${(from + (to - from) * eased).toFixed(decimals)}${suffix}` : finalText;
+    if (p < 1) requestAnimationFrame(step);
+  };
+  requestAnimationFrame(step);
+}
+
+// Animates a bar's --level (0..1) from the previous value for `key`.
+function fillTo(node, key, level) {
+  const from = lastNumbers.has(key) ? lastNumbers.get(key) : 0;
+  lastNumbers.set(key, level);
+  if (!motionOK() || from === level) return node.style.setProperty('--level', String(level));
+  node.style.setProperty('--level', String(from));
+  requestAnimationFrame(() => requestAnimationFrame(() => node.style.setProperty('--level', String(level))));
+}
+
 const photoUrl = (photoPath) =>
   `/photos/${String(photoPath || '').split('/').map((seg) => encodeURIComponent(seg)).join('/')}`;
 
