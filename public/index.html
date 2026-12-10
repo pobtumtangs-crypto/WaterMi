@@ -16,10 +16,10 @@
       <span id="demo-tag" class="demo-tag" hidden>Demo</span>
     </div>
     <nav id="tabs" aria-label="Sections">
-      <button type="button" data-view="dashboard">Dashboard</button>
-      <button type="button" data-view="analyze">Analyze</button>
-      <button type="button" data-view="chat">Chat</button>
-      <button type="button" data-view="setup">Sensors</button>
+      <button type="button" data-view="dashboard"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 19C4 10 10 4 20 4c0 10-6 16-15 15z"/><path d="M5 19l9-9"/></svg><span>Dashboard</span></button>
+      <button type="button" data-view="analyze"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="3.5"/></svg><span>Analyze</span></button>
+      <button type="button" data-view="chat"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16v11H9l-5 4z"/></svg><span>Chat</span></button>
+      <button type="button" data-view="setup"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3c3 4 5 7 5 10a5 5 0 0 1-10 0c0-3 2-6 5-10z"/></svg><span>Sensors</span></button>
     </nav>
     <div class="topbar-actions">
       <span id="user-label" class="user-label muted small" hidden></span>
@@ -32,7 +32,10 @@
   <main id="app-main">
     <section id="view-dashboard" class="view active" aria-labelledby="h-dashboard">
       <div class="view-head">
-        <h1 id="h-dashboard">Your plants</h1>
+        <div>
+          <p id="today" class="eyebrow"></p>
+          <h1 id="h-dashboard">Your plants</h1>
+        </div>
         <button type="button" id="add-plant-btn" class="btn primary">+ Add plant</button>
       </div>
       <div id="stats"></div>
@@ -163,6 +166,7 @@
           <p id="s-noplant" class="muted small" hidden>Add a plant on the Dashboard first, then come back here.</p>
         </div>
 
+        <div class="board-box">
         <h3 class="setup-subhead">WaterMI board (no Blynk needed)</h3>
         <div class="field">
           <label for="s-board-code">Board link code</label>
@@ -174,6 +178,7 @@
           <button type="button" id="s-board-unlink" class="btn quiet" hidden>Unlink board</button>
         </div>
         <p id="board-hint" class="muted small mt-6">Type the link code from your WaterMI board. Readings then appear here every few minutes, even while the board sleeps.</p>
+        </div>
 
         <h3 class="setup-subhead">Or use Blynk</h3>
         <div class="field">
