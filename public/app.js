@@ -64,6 +64,7 @@ let setupPlants = [];
 let setupSketch = '';
 let setupPollTimer = null;
 let setupPollInFlight = false;
+let liveShownFor = null; // plant whose live tiles are on screen
 
 // ---------- DOM helpers (text is always added as text nodes, never as HTML) ----------
 
@@ -122,6 +123,13 @@ function fillTo(node, key, level) {
   if (!motionOK() || from === level) return node.style.setProperty('--level', String(level));
   node.style.setProperty('--level', String(from));
   requestAnimationFrame(() => requestAnimationFrame(() => node.style.setProperty('--level', String(level))));
+}
+
+// data-state drives the coloured status dot (live pulses; waiting / offline are static).
+function setState(node, state) {
+  if (!node) return;
+  if (state) node.dataset.state = state;
+  else delete node.dataset.state;
 }
 
 const photoUrl = (photoPath) =>
@@ -263,8 +271,11 @@ function renderPlants() {
 function renderStats() {
   const scores = plants.map(latestCheckup).filter(Boolean).map((c) => c.health_score);
   const attention = plants.filter(needsAttention).length;
-  const stat = (label, value, alert) =>
-    el('div', { class: alert ? 'stat alert' : 'stat' }, el('span', {}, label), el('strong', {}, String(value)));
+  const stat = (label, value, alert) => {
+    const number = el('strong', {});
+    countTo(number, `stat:${label}`, typeof value === 'number' ? value : NaN, String(value), 0);
+    return el('div', { class: alert ? 'stat alert' : 'stat' }, el('span', {}, label), number);
+  };
   $('#stats').replaceChildren(
     stat('Plants', plants.length),
     stat('Need attention', attention, attention > 0),
@@ -280,7 +291,20 @@ const photo = (plant, className) => {
     : el('div', { class: `${className} placeholder`, role: 'img', 'aria-label': 'No photo yet' }, icon(LEAF));
 };
 
+// Grey placeholder cards with a shimmer while the first plant list loads.
+function showSkeleton() {
+  const line = (width) => el('span', { class: `skeleton sk-line ${width}` });
+  $('#plant-grid').setAttribute('aria-busy', 'true');
+  $('#plant-grid').replaceChildren(...[0, 1, 2].map(() =>
+    el('div', { class: 'skeleton-card', 'aria-hidden': 'true' },
+      el('span', { class: 'skeleton sk-thumb' }),
+      el('span', { class: 'sk-lines' }, line('w60'), line('w40'), line('w80')))));
+}
+
+const shownCards = new Set(); // plant ids already on screen: only new cards play the entrance
+
 function renderGrid() {
+  $('#plant-grid').removeAttribute('aria-busy');
   $('#stats').hidden = plants.length === 0;
   $('#add-plant-btn').hidden = plants.length === 0;
   if (!plants.length) {
@@ -291,10 +315,13 @@ function renderGrid() {
     );
     return;
   }
+  let entering = 0;
   $('#plant-grid').replaceChildren(
     ...plants.map((plant) => {
       const last = latestCheckup(plant);
-      return el('button', { type: 'button', class: 'plant-card', onclick: () => openPlant(plant.id) },
+      const isNew = !shownCards.has(plant.id);
+      shownCards.add(plant.id);
+      const card = el('button', { type: 'button', class: isNew ? 'plant-card enter' : 'plant-card', onclick: () => openPlant(plant.id) },
         photo(plant, 'thumb'),
         el('span', { class: 'plant-info' },
           el('span', { class: 'name' }, plant.name),
@@ -303,6 +330,8 @@ function renderGrid() {
           waterLine(plant),
           el('span', { class: 'muted small' }, checkedLine(plant)),
         ));
+      if (isNew) card.style.setProperty('--i', String(Math.min(entering++, 8)));
+      return card;
     }),
   );
 }
@@ -407,17 +436,23 @@ function sensorsSection(plant) {
     el('ul', { class: 'sensor-grid' },
       SENSORS.map(({ key, label, unit }) => {
         const { connected, reading, hasValue } = formatSensorReading(rawSensors[key], unit);
+        const valueNode = el('strong', {
+          class: hasValue ? 'sensor-value' : 'sensor-value unavailable',
+          'aria-label': hasValue ? undefined : 'No reading',
+        }, reading);
+        // Counts to the new value only when it changed since the last poll.
+        if (hasValue) countTo(valueNode, `sensor:${plant.id}:${key}`, rawSensors[key].value, reading);
         return el('li', { class: 'sensor-item', 'data-sensor': key },
           el('div', { class: 'sensor-head' },
             el('span', { class: 'sensor-label' }, label),
             el('span', { class: `badge sensor-status ${connected ? 'connected' : 'disconnected'}` },
               connected ? 'Connected' : 'Not connected')),
-          el('strong', {
-            class: hasValue ? 'sensor-value' : 'sensor-value unavailable',
-            'aria-label': hasValue ? undefined : 'No reading',
-          }, reading));
+          valueNode);
       })),
-    updatedText ? el('span', { class: 'muted small sensor-updated' }, updatedText) : null,
+    updatedText
+      ? el('span', { class: 'muted small sensor-updated' },
+          board?.state === 'live' ? el('span', { class: 'live-dot', 'aria-hidden': 'true' }) : null, updatedText)
+      : null,
     el('a', {
       class: 'muted small',
       href: '#setup',
@@ -504,10 +539,18 @@ function startSensorPolling(id) {
   }
 }
 
+let enterTimer;
 function openPlant(id) {
   renderDetail(id);
   const dialog = $('#dlg-plant');
-  if (!dialog.open) dialog.showModal();
+  if (!dialog.open) {
+    // Staggered fade-and-rise of the detail content, only while the sheet opens.
+    const detail = $('#plant-detail');
+    detail.classList.add('is-entering');
+    clearTimeout(enterTimer);
+    enterTimer = setTimeout(() => detail.classList.remove('is-entering'), 900);
+    dialog.showModal();
+  }
   dialog.scrollTop = 0;
   startSensorPolling(id);
 }
@@ -901,10 +944,13 @@ function markdownNodes(source) {
   return nodes;
 }
 
-function bubble(message) {
+function bubble(message, enter) {
   const role = message.role === 'user' ? 'user' : 'model';
-  return el('div', { class: `msg ${role}` }, ...markdownNodes(message.text));
+  return el('div', { class: `msg ${role}${enter ? ' enter' : ''}` }, ...markdownNodes(message.text));
 }
+
+// Which chat is on screen and how many bubbles it shows: only bubbles beyond that count animate in.
+let chatShown = { key: null, count: 0 };
 
 function scrollChat() {
   $('#msgs').scrollTop = $('#msgs').scrollHeight;
@@ -912,7 +958,10 @@ function scrollChat() {
 
 function renderChat() {
   const messages = loadChat(currentChat());
-  $('#msgs').replaceChildren(...messages.map(bubble));
+  const key = chatKey(currentChat());
+  const firstNew = key === chatShown.key ? chatShown.count : messages.length;
+  $('#msgs').replaceChildren(...messages.map((m, i) => bubble(m, i >= firstNew)));
+  chatShown = { key, count: messages.length };
   $('#chips').replaceChildren(
     ...(messages.length ? [] : STARTERS.map((question) =>
       el('button', { type: 'button', class: 'chip', onclick: () => sendMessage(question) }, question))));
@@ -962,8 +1011,9 @@ async function sendMessage(raw) {
   setStreaming(true);
   renderChat();
 
-  const reply = el('div', { class: 'msg model' }, el('span', { class: 'cursor', 'aria-hidden': 'true' }));
+  const reply = el('div', { class: 'msg model enter' }, el('span', { class: 'cursor', 'aria-hidden': 'true' }));
   $('#msgs').append(reply);
+  chatShown.count += 1; // the finished reply re-renders without popping in a second time
   scrollChat();
   let answer = '';
   let failure = null;
@@ -991,7 +1041,7 @@ async function sendMessage(raw) {
   if (currentChat() === id) {
     renderChat();
     if (failure) {
-      $('#msgs').append(el('div', { class: 'msg error', role: 'alert' }, failure));
+      $('#msgs').append(el('div', { class: 'msg error enter', role: 'alert' }, failure));
       if (!answer && !$('#chat-input').value) {
         $('#chat-input').value = message;
         growInput();
@@ -1075,6 +1125,9 @@ $('#dlg-plant').addEventListener('close', stopSensorPolling);
 async function init() {
   const initialView = location.hash.slice(1);
   showView(initialView);
+  const today = $('#today');
+  if (today) today.textContent = new Date().toLocaleDateString(undefined, { weekday: 'long', day: 'numeric', month: 'long' });
+  showSkeleton();
   try {
     const config = await api('GET', '/api/config');
     if (config.authEnabled && !config.user) {
@@ -1109,6 +1162,11 @@ async function init() {
     }
   } catch (err) {
     if (err.code !== 'authentication_required') showBanner(friendly(err));
+    // Never leave the shimmer running when the plant list could not load.
+    if ($('#plant-grid').getAttribute('aria-busy')) {
+      $('#plant-grid').removeAttribute('aria-busy');
+      $('#plant-grid').replaceChildren();
+    }
   }
 }
 
@@ -1281,6 +1339,7 @@ function refreshSetupForm() {
     boardHint.textContent = st
       ? `${st.text}.`
       : 'Type the link code from your WaterMI board. Readings then appear here every few minutes, even while the board sleeps.';
+    setState(boardHint, st?.state);
   }
   const err = setupValidationError(v);
   $('#s-download').disabled = Boolean(err);
@@ -1300,8 +1359,13 @@ function renderLiveSetup() {
   const msg = $('#live-msg');
   if (!plant) {
     if (msg) msg.textContent = 'Add a plant on the Dashboard first.';
+    setState(msg, null);
+    liveShownFor = null;
     return;
   }
+  // Tiles slide in when a plant is first shown, not on every 3-second refresh.
+  box.classList.toggle('enter', plant.id !== liveShownFor);
+  liveShownFor = plant.id;
   const sensors = plant.sensors ?? {};
   const any = SETUP_SENSORS.some(([key]) => sensors[key]?.connected);
   const updatedText = sensorUpdatedLine(plant.sensorsUpdatedAt);
@@ -1314,6 +1378,7 @@ function renderLiveSetup() {
         ? `The board is sending data. ${updatedText ? `${updatedText}. ` : ''}Refreshes every 3 seconds.`
         : 'Waiting for the board. Readings appear here a few seconds after it connects.';
     }
+    setState(msg, board ? board.state : any ? 'live' : 'waiting');
   }
   for (const [key, label] of SETUP_SENSORS) {
     const s = sensors[key] ?? {};
@@ -1324,7 +1389,8 @@ function renderLiveSetup() {
     const name = document.createElement('span');
     name.textContent = label;
     const value = document.createElement('strong');
-    value.textContent = hasValue ? `${s.value}${s.unit === 'lux' ? ' lux' : (s.unit ?? '')}` : '—';
+    countTo(value, `live:${plant.id}:${key}`, hasValue ? s.value : NaN,
+      hasValue ? `${s.value}${s.unit === 'lux' ? ' lux' : (s.unit ?? '')}` : '—');
     const statusBadge = document.createElement('span');
     statusBadge.className = `badge ${connected ? 'healthy' : 'none'}`;
     statusBadge.textContent = connected ? 'Connected' : 'Not connected';
@@ -1337,12 +1403,21 @@ function renderLiveSetup() {
     const name = document.createElement('span');
     name.textContent = 'Board battery';
     const value = document.createElement('strong');
-    value.textContent = `${plant.board.batteryPct}%${Number.isFinite(plant.board.batteryV) ? ` (${plant.board.batteryV.toFixed(2)} V)` : ''}`;
+    const pct = plant.board.batteryPct;
+    countTo(value, `bat:${plant.id}`, pct,
+      `${pct}%${Number.isFinite(plant.board.batteryV) ? ` (${plant.board.batteryV.toFixed(2)} V)` : ''}`);
     const statusBadge = document.createElement('span');
-    const low = plant.board.batteryPct <= 20;
+    const low = pct <= 20;
     statusBadge.className = `badge ${low ? 'critical' : 'healthy'}`;
     statusBadge.textContent = low ? 'Charge soon' : 'OK';
-    item.append(name, value, statusBadge);
+    const bar = document.createElement('span');
+    bar.className = 'battery-bar';
+    bar.setAttribute('aria-hidden', 'true');
+    const fill = document.createElement('span');
+    fill.className = low ? 'battery-fill low' : 'battery-fill';
+    bar.append(fill);
+    fillTo(fill, `batbar:${plant.id}`, Math.max(0, Math.min(1, pct / 100)));
+    item.append(name, value, bar, statusBadge);
     box.append(item);
   }
 }
