@@ -1,77 +1,42 @@
-/* ---------- sign-in, register and callback pages (Apple-like card on a soft ambient background) ---------- */
+/* ---------- login page ---------- */
 
 .login-page {
-  position: relative;
-  max-width: none;
   min-height: 100vh;
   min-height: 100dvh;
   display: flex;
   align-items: center;
   justify-content: center;
-  padding: 32px 16px;
-  overflow: hidden;
-  background: var(--paper);
+  padding: 24px 16px;
+  background: linear-gradient(180deg, var(--paper) 0%, #eef3e6 100%);
 }
-
-/* two large blurred colour fields that drift very slowly behind the card */
-.login-page::before,
-.login-page::after {
-  content: "";
-  position: absolute;
-  z-index: 0;
-  width: 70vmax;
-  height: 70vmax;
-  border-radius: 50%;
-  opacity: 0.55;
-  pointer-events: none;
-  animation: login-drift 18s ease-in-out infinite alternate;
-}
-.login-page::before { top: -38vmax; left: -22vmax; background: radial-gradient(circle, rgba(181, 226, 107, 0.55), transparent 65%); }
-.login-page::after { bottom: -40vmax; right: -24vmax; background: radial-gradient(circle, rgba(31, 77, 58, 0.35), transparent 65%); animation-direction: alternate-reverse; }
 
 .login-card {
-  position: relative;
-  z-index: 1;
   width: 100%;
-  max-width: 400px;
-  padding: 40px 32px 32px;
-  border-radius: 28px;
-  background: var(--material);
-  -webkit-backdrop-filter: saturate(180%) blur(24px);
-  backdrop-filter: saturate(180%) blur(24px);
-  box-shadow: var(--shadow-hi);
-  animation: wm-rise 600ms var(--ease) both;
+  max-width: 420px;
+  padding: 32px 28px;
 }
 
 .login-brand {
   display: flex;
-  flex-direction: column;
   align-items: center;
-  gap: 14px;
-  margin-bottom: 6px;
+  justify-content: center;
+  gap: 12px;
+  margin-bottom: 8px;
 }
 
-/* the leaf mark as an app icon */
 .login-brand svg {
-  width: 64px;
-  height: 64px;
-  padding: 14px;
-  border-radius: 18px;
-  background: linear-gradient(160deg, #2a634b, var(--green) 55%, var(--green-dark));
+  width: 40px;
+  height: 40px;
   fill: none;
-  stroke: var(--leaf-light);
+  stroke: var(--leaf);
   stroke-width: 2;
-  stroke-linecap: round;
-  box-shadow: 0 1px 2px rgba(20, 35, 28, 0.2), 0 10px 24px rgba(31, 77, 58, 0.28);
-  animation: wm-pop 700ms var(--ease-pop) both 120ms;
 }
 
 .login-brand h1 {
-  font-family: var(--font-display);
-  font-size: 30px;
+  font-family: var(--serif);
+  font-size: 36px;
   font-weight: 700;
-  letter-spacing: -0.025em;
-  color: var(--ink);
+  color: var(--green);
   margin: 0;
 }
 
@@ -79,75 +44,71 @@
   text-align: center;
   color: var(--muted);
   font-size: 17px;
-  margin-bottom: 28px;
+  margin-bottom: 24px;
 }
 
 #login-form,
 #register-form {
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: 16px;
 }
-#login-form .btn,
-#register-form .btn { margin-top: 8px; width: 100%; }
-.login-card > .btn { width: 100%; margin-top: 8px; }
 
 .login-error {
   display: flex;
   align-items: center;
   gap: 8px;
-  margin-bottom: 16px;
   padding: 12px 16px;
-  border-radius: 14px;
+  border-radius: 12px;
   background: var(--bad-bg);
   color: var(--bad-ink);
   font-size: 15px;
   font-weight: 600;
-  animation: login-shake 420ms var(--ease) both;
 }
-.login-error[hidden] { display: none; }
+
+.login-error[hidden] {
+  display: none;
+}
 
 .login-hint {
-  margin-top: 24px;
+  margin-top: 20px;
+  padding: 12px 16px;
+  border-radius: 12px;
+  background: var(--tint);
   color: var(--muted);
-  font-size: 15px;
+  font-size: 14px;
   line-height: 1.6;
   text-align: center;
 }
-.login-hint a { font-weight: 600; text-decoration: none; }
-.login-hint a:hover { text-decoration: underline; }
 
 .login-hint code {
-  background: var(--surface-2);
+  background: var(--card);
   padding: 2px 8px;
   border-radius: 6px;
-  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-family: ui-monospace, SFMono-Regular, monospace;
   font-size: 13px;
   color: var(--ink);
 }
 
-.login-card .loading { padding: 8px 0 16px; }
-
-@media (prefers-color-scheme: dark) {
-  .login-page::before { background: radial-gradient(circle, rgba(181, 226, 107, 0.22), transparent 65%); }
-  .login-page::after { background: radial-gradient(circle, rgba(47, 122, 82, 0.45), transparent 65%); }
-  .login-card { box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.08), 0 24px 60px rgba(0, 0, 0, 0.5); }
-}
-
 @media (max-width: 480px) {
-  .login-card { padding: 32px 22px 24px; border-radius: 24px; }
-  .login-brand h1 { font-size: 28px; }
-}
-
-@keyframes login-drift { to { transform: translate(6vmax, 4vmax) scale(1.08); } }
-@keyframes login-shake {
-  0% { opacity: 0; transform: translateX(0); }
-  25% { opacity: 1; transform: translateX(-6px); }
-  50% { transform: translateX(5px); }
-  75% { transform: translateX(-3px); }
-  100% { transform: none; }
+  .login-card {
+    padding: 24px 20px;
+  }
+  .login-brand h1 {
+    font-size: 30px;
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .login-page::before, .login-page::after { animation: none; }
+  .login-page {
+    background: var(--paper);
+  }
 }
+/* ---------- motion (look unchanged) ---------- */
+.login-card { animation: wm-login-rise 600ms cubic-bezier(0.16, 1, 0.3, 1) both; }
+.login-brand svg { animation: wm-login-pop 700ms cubic-bezier(0.34, 1.4, 0.64, 1) both 120ms; }
+.login-error:not([hidden]) { animation: wm-login-shake 420ms cubic-bezier(0.36, 0.07, 0.19, 0.97) both; }
+@keyframes wm-login-rise { from { opacity: 0; transform: translateY(18px); } }
+@keyframes wm-login-pop { from { opacity: 0; transform: scale(0.6) rotate(-20deg); } }
+@keyframes wm-login-shake { 20%, 60% { transform: translateX(-6px); } 40%, 80% { transform: translateX(6px); } }
+@media (prefers-reduced-motion: reduce) { .login-card, .login-brand svg, .login-error:not([hidden]) { animation: none; } }
