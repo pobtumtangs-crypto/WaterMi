@@ -102,6 +102,74 @@ Never commit `.env` (it is ignored by `.gitignore`). In production, configure th
 
 ---
 
+## WaterMI Robot Setup (no Blynk needed)
+
+The WaterMI robot (ESP32-C3 with soil, temperature, humidity and light sensors and a small OLED screen) sends its readings straight to the WaterMI database. Setup takes about 10 minutes.
+
+**You need:** the robot, a phone with a camera, Wi-Fi with internet on **2.4 GHz** (networks ending in "-5G" usually do not work), and an account on [watermi.onrender.com](https://watermi.onrender.com).
+
+### Step 1: Charge the robot
+1. Turn the power switch **OFF**.
+2. Plug a USB-C charger into the **charging board's port** (TP4056), not the ESP32 board's port.
+3. A **red** light means charging; **blue or green** means full. Unplug it when full.
+
+### Step 2: Connect the robot to Wi-Fi (once)
+1. Turn the switch **ON**. The first time, the screen shows **Welcome!** with a QR code.
+2. Scan the QR with the phone camera and tap **Join** (or join the Wi-Fi `WaterMI-Setup-XXXX` with the password shown on the screen).
+3. The setup page opens by itself. If it does not, open **192.168.4.1** in the phone browser.
+4. On the setup page:
+   - **Network**: choose your home Wi-Fi and type its **Password**.
+   - **Measure every**: 2, 5, 15, 30 or 60 minutes (longer = longer battery life).
+   - **Blynk**: leave empty.
+   - **Board link code**: tap **Copy code** — you need it in Step 3.
+5. Tap **Save & Restart**, then switch the phone back to your normal Wi-Fi.
+
+If no phone connects for 5 minutes, setup closes and the robot restarts.
+
+### Step 3: Link the robot to your plant
+1. Open [watermi.onrender.com](https://watermi.onrender.com) and register or log in (the first load can take up to a minute).
+2. Tap **+ Add plant** if you have no plant yet.
+3. Open the **Sensors** tab and choose the plant.
+4. Under **WaterMI board**, paste the code into **Board link code** (it looks like `WM-A1B2C3-K7Q9X-2PM4D`) and tap **Link**.
+5. Wait one cycle (2 minutes by default). The robot screen shows **Sent! Next in 2 min**; the website shows live readings, a green pulsing dot and a **Board battery** tile.
+
+Each robot feeds one plant. If the robot screen shows **Almost done!** with its code, it is not linked yet — repeat this step.
+
+### Step 4: Calibrate the soil sensor (recommended)
+Until this is done, the screen says **Soil approx.** and the soil % is only a rough guess.
+1. Open setup: flip the switch **OFF then ON** three times quickly. The screen counts **1/3, 2/3, 3/3**, then shows the QR code.
+2. Scan the QR. On the setup page, find **Soil sensor calibration** (it shows a live reading).
+3. **Dry**: wipe the sensor, hold it in the air for about 5 seconds, tap **Save as dry (in air)**.
+4. **Wet**: stand the sensor in water up to its line (keep the electronics dry), wait about 10 seconds, tap **Save as wet (in water)**.
+5. Tap **Save & Restart** (leave the password empty to keep it unchanged).
+
+### Reading the robot screen
+| On the screen | Meaning |
+|---|---|
+| Big % + **Water me!** | Soil is dry (below 30 %): water the plant |
+| Big % + **Good** / **Wet** | Soil is fine / very wet (above 75 %) |
+| Battery % (top right) | Battery level |
+| **USB** instead of % | Switch is off and the robot runs on USB |
+| **?** instead of % | Battery reading is faulty: check the battery-sense wiring |
+| Thermometer, cloud, sun rows | Temperature, air humidity, light |
+| **Updating...** | Taking a new reading |
+| **Sent! Next in 2 min** | Reading reached the website |
+
+The screen stays on all the time and shifts a few pixels each update to prevent burn-in.
+
+### Troubleshooting
+| Problem | Fix |
+|---|---|
+| **No Wi-Fi, retry 2 min** | Wi-Fi is off or out of range. After 3 failures in a row the robot opens setup by itself (**No Wi-Fi!** + QR): enter the Wi-Fi again. |
+| **Send failed** | Internet problem; the robot retries next cycle. |
+| **Online not set up** | The firmware lacks the website settings: ask whoever flashed it. |
+| Website dot is red (offline) | The robot has not sent for 2 cycles: check its screen and battery. |
+| **Board already in use** on the website | The board is linked to another plant or account: tap **Unlink** there first. |
+| **Battery low, Please charge me** | Charge it (Step 1). It checks again every 30 minutes. |
+| Change Wi-Fi | Flip the switch OFF then ON 3 times, then repeat Step 2. |
+
+---
+
 ## ESP32 & Blynk Sensor Setup
 
 WaterMI includes an in-app sketch generator on the **Sensors** tab that customizes [`arduino/watermi_blynk/watermi_blynk.ino`](arduino/watermi_blynk/watermi_blynk.ino) for your Wi-Fi, Blynk credentials, and GPIO pins.
