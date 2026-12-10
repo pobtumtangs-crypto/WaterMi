@@ -340,9 +340,34 @@ function sensorUpdatedLine(iso) {
   return `Last updated ${shortDate(iso)}`;
 }
 
+// ---- WaterMI board (pushes readings straight to the database, then deep-sleeps) ----
+const BOARD_CODE_RE = /^WM-?[0-9A-F]{6}-?[2-9A-HJ-NP-Z]{5}-?[2-9A-HJ-NP-Z]{5}$/;
+const normBoardCode = (s) => String(s ?? '').toUpperCase().replace(/[\s·.]/g, '');
+
+function boardStatus(plant) {
+  const b = plant?.board;
+  if (!b) return null;
+  const bat = Number.isFinite(b.batteryPct) ? ` · battery ${b.batteryPct}%` : '';
+  const seen = b.seenAt ? Date.parse(b.seenAt) : NaN;
+  if (!Number.isFinite(seen)) {
+    return { state: 'waiting', text: `Board ${b.id} is linked · waiting for its first reading (switch the board on)` };
+  }
+  const ageSec = Math.max(0, (Date.now() - seen) / 1000);
+  const everySec = (b.intervalMin || 2) * 60;
+  if (ageSec <= everySec * 2 + 60) {
+    const leftSec = everySec - ageSec;
+    const next = leftSec < 30 ? 'any moment now' : `in about ${plural(Math.ceil(leftSec / 60), 'min')}`;
+    return { state: 'live', text: `Board ${b.id} is sleeping · next reading ${next}${bat}` };
+  }
+  const ageMin = Math.round(ageSec / 60);
+  const ago = ageMin < 60 ? plural(ageMin, 'min') : plural(Math.round(ageMin / 60), 'hour');
+  return { state: 'offline', text: `Board ${b.id} has not reported for ${ago} · check its Wi-Fi and battery${bat}` };
+}
+
 function sensorsSection(plant) {
   const rawSensors = plant.sensors && typeof plant.sensors === 'object' ? plant.sensors : {};
-  const updatedText = sensorUpdatedLine(plant.sensorsUpdatedAt);
+  const board = boardStatus(plant);
+  const updatedText = [sensorUpdatedLine(plant.sensorsUpdatedAt), board?.text].filter(Boolean).join(' · ') || null;
   return el('section', { class: 'card sensors-card', 'aria-labelledby': 'h-sensors' },
     el('h3', { id: 'h-sensors' }, 'Sensors'),
     el('ul', { class: 'sensor-grid' },
@@ -1208,6 +1233,21 @@ function refreshSetupForm() {
       ? `Blynk is connected to ${plant.name}. WaterMI pulls live sensor readings automatically.`
       : 'Paste your Blynk Auth Token and click Connect so WaterMI reads live data automatically.';
   }
+  const boardLinkBtn = $('#s-board-link');
+  const boardUnlinkBtn = $('#s-board-unlink');
+  const boardHint = $('#board-hint');
+  const codeOk = BOARD_CODE_RE.test(normBoardCode($('#s-board-code')?.value));
+  if (boardLinkBtn) {
+    boardLinkBtn.disabled = !(plantId && codeOk);
+    boardLinkBtn.textContent = plant?.board ? 'Link a different board' : 'Link board to plant';
+  }
+  if (boardUnlinkBtn) boardUnlinkBtn.hidden = !plant?.board;
+  if (boardHint && plant) {
+    const st = boardStatus(plant);
+    boardHint.textContent = st
+      ? `${st.text}.`
+      : 'Type the link code from your WaterMI board. Readings then appear here every few minutes, even while the board sleeps.';
+  }
   const err = setupValidationError(v);
   $('#s-download').disabled = Boolean(err);
   const downloadHint = $('#download-hint');
@@ -1231,10 +1271,15 @@ function renderLiveSetup() {
   const sensors = plant.sensors ?? {};
   const any = SETUP_SENSORS.some(([key]) => sensors[key]?.connected);
   const updatedText = sensorUpdatedLine(plant.sensorsUpdatedAt);
+  const board = boardStatus(plant);
   if (msg) {
-    msg.textContent = any
-      ? `The board is sending data. ${updatedText ? `${updatedText}. ` : ''}Refreshes every 3 seconds.`
-      : 'Waiting for the board. Readings appear here a few seconds after it connects.';
+    if (board) {
+      msg.textContent = `${board.text}. ${updatedText && board.state !== 'waiting' ? `${updatedText}.` : ''}`;
+    } else {
+      msg.textContent = any
+        ? `The board is sending data. ${updatedText ? `${updatedText}. ` : ''}Refreshes every 3 seconds.`
+        : 'Waiting for the board. Readings appear here a few seconds after it connects.';
+    }
   }
   for (const [key, label] of SETUP_SENSORS) {
     const s = sensors[key] ?? {};
@@ -1249,6 +1294,20 @@ function renderLiveSetup() {
     const statusBadge = document.createElement('span');
     statusBadge.className = `badge ${connected ? 'healthy' : 'none'}`;
     statusBadge.textContent = connected ? 'Connected' : 'Not connected';
+    item.append(name, value, statusBadge);
+    box.append(item);
+  }
+  if (plant.board && Number.isFinite(plant.board.batteryPct)) {
+    const item = document.createElement('div');
+    item.className = 'stat';
+    const name = document.createElement('span');
+    name.textContent = 'Board battery';
+    const value = document.createElement('strong');
+    value.textContent = `${plant.board.batteryPct}%${Number.isFinite(plant.board.batteryV) ? ` (${plant.board.batteryV.toFixed(2)} V)` : ''}`;
+    const statusBadge = document.createElement('span');
+    const low = plant.board.batteryPct <= 20;
+    statusBadge.className = `badge ${low ? 'critical' : 'healthy'}`;
+    statusBadge.textContent = low ? 'Charge soon' : 'OK';
     item.append(name, value, statusBadge);
     box.append(item);
   }
@@ -1331,8 +1390,47 @@ function initSetup() {
   populatePinDropdowns();
   updateWiringDiagram();
   syncSetupPlantSelect(plants);
-  for (const id of ['#s-ssid', '#s-pass', '#s-blynk-template', '#s-blynk-auth', '#s-interval', '#s-dry', '#s-wet', '#s-light', '#s-dhtpin', '#s-soilpin', '#s-lightpin']) {
-    $(id).addEventListener('input', refreshSetupForm);
+  for (const id of ['#s-ssid', '#s-pass', '#s-blynk-template', '#s-blynk-auth', '#s-interval', '#s-dry', '#s-wet', '#s-light', '#s-dhtpin', '#s-soilpin', '#s-lightpin', '#s-board-code']) {
+    $(id)?.addEventListener('input', refreshSetupForm);
+  }
+  const boardLinkBtn = $('#s-board-link');
+  if (boardLinkBtn) {
+    boardLinkBtn.addEventListener('click', async () => {
+      const plantId = $('#s-plant')?.value;
+      const code = $('#s-board-code').value.trim();
+      if (!plantId || !BOARD_CODE_RE.test(normBoardCode(code))) return;
+      boardLinkBtn.disabled = true;
+      try {
+        const updated = await api('PATCH', `/api/plants/${encodeURIComponent(plantId)}`, { boardCode: code });
+        replacePlant(updated);
+        $('#s-board-code').value = '';
+        syncSetupPlantSelect(plants);
+        toast(`Board ${updated.board?.id ?? ''} linked to ${updated.name}`);
+      } catch (err) {
+        toast(friendly(err));
+      } finally {
+        refreshSetupForm();
+      }
+    });
+  }
+  const boardUnlinkBtn = $('#s-board-unlink');
+  if (boardUnlinkBtn) {
+    boardUnlinkBtn.addEventListener('click', async () => {
+      const plantId = $('#s-plant')?.value;
+      if (!plantId) return;
+      boardUnlinkBtn.disabled = true;
+      try {
+        const updated = await api('PATCH', `/api/plants/${encodeURIComponent(plantId)}`, { boardCode: '' });
+        replacePlant(updated);
+        syncSetupPlantSelect(plants);
+        toast(`Unlinked the board from ${updated.name}`);
+      } catch (err) {
+        toast(friendly(err));
+      } finally {
+        boardUnlinkBtn.disabled = false;
+        refreshSetupForm();
+      }
+    });
   }
   const plantSelect = $('#s-plant');
   if (plantSelect) {
