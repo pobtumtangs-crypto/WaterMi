@@ -156,12 +156,26 @@
 
       <!-- Generate sketch form -->
       <section class="card">
-        <h2>Connect Blynk &amp; generate sketch</h2>
+        <h2>Connect your sensors</h2>
         <div class="field">
           <label for="s-plant">Which plant is this sensor for?</label>
           <select id="s-plant"></select>
           <p id="s-noplant" class="muted small" hidden>Add a plant on the Dashboard first, then come back here.</p>
         </div>
+
+        <h3 class="setup-subhead">WaterMI board (no Blynk needed)</h3>
+        <div class="field">
+          <label for="s-board-code">Board link code</label>
+          <input id="s-board-code" autocomplete="off" autocapitalize="characters" spellcheck="false" maxlength="40" placeholder="WM-A1B2C3-K7Q9X-2PM4D">
+          <p class="muted small mt-6">Shown on the board's screen and on its setup page (192.168.4.1).</p>
+        </div>
+        <div class="row mt-8">
+          <button type="button" id="s-board-link" class="btn primary" disabled>Link board to plant</button>
+          <button type="button" id="s-board-unlink" class="btn quiet" hidden>Unlink board</button>
+        </div>
+        <p id="board-hint" class="muted small mt-6">Type the link code from your WaterMI board. Readings then appear here every few minutes, even while the board sleeps.</p>
+
+        <h3 class="setup-subhead">Or use Blynk</h3>
         <div class="field">
           <label for="s-blynk-template">Blynk Template ID</label>
           <input id="s-blynk-template" autocomplete="off" value="" placeholder="TMPLxxxxxxxx">

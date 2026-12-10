@@ -97,6 +97,14 @@ function waterDays(value) {
   return n;
 }
 
+// WaterMI board link code, e.g. "WM-A1B2C3-K7Q9X-2PM4D": board id (from MAC) + 10-char secret key.
+// Key alphabet avoids look-alike characters (no 0, 1, I, O).
+export function parseBoardCode(raw) {
+  const s = String(raw ?? '').toUpperCase().replace(/[\s·.]/g, '');
+  const m = /^WM-?([0-9A-F]{6})-?([2-9A-HJ-NP-Z]{5})-?([2-9A-HJ-NP-Z]{5})$/.exec(s);
+  return m ? { id: `WM-${m[1]}`, key: m[2] + m[3] } : null;
+}
+
 export function normalizeSensors(raw, existing = {}) {
   const src = raw && typeof raw === 'object' ? raw : {};
   const result = {};
@@ -1219,7 +1227,11 @@ export function createApp({
   const withSensors = (plant) => {
     const sensors = normalizeSensors(plant.sensors);
     const updatedAt = plant.sensorsUpdatedAt ? Date.parse(plant.sensorsUpdatedAt) : NaN;
-    if (sensorTimeoutMs > 0 && Number.isFinite(updatedAt) && Date.now() - updatedAt > sensorTimeoutMs) {
+    // A WaterMI board deep-sleeps between readings, so its data stays valid for 2 intervals + 1 min.
+    const timeoutMs = plant.board
+      ? Math.max(sensorTimeoutMs, (plant.board.intervalMin || 2) * 2 * 60_000 + 60_000)
+      : sensorTimeoutMs;
+    if (timeoutMs > 0 && Number.isFinite(updatedAt) && Date.now() - updatedAt > timeoutMs) {
       for (const s of Object.values(sensors)) s.connected = false;
     }
     const { blynkToken: savedToken, userId, ...safePlant } = plant;
@@ -1298,11 +1310,21 @@ export function createApp({
     return plant;
   }
 
-  const plantFields = 'id,name,species,location,notes,water_every_days,last_watered,created_at,sensors,sensors_updated_at,blynk_token,blynk_server,checkups(id,date,photo,note,health_score,status,report)';
+  const plantFields = 'id,name,species,location,notes,water_every_days,last_watered,created_at,sensors,sensors_updated_at,blynk_token,blynk_server,board_id,board_seen_at,board_interval_min,board_battery_v,board_battery_pct,checkups(id,date,photo,note,health_score,status,report)';
   function cloudPlant(row) {
-    const { water_every_days, last_watered, created_at, sensors_updated_at, blynk_token, blynk_server, checkups, ...plant } = row;
+    const {
+      water_every_days, last_watered, created_at, sensors_updated_at, blynk_token, blynk_server,
+      board_id, board_seen_at, board_interval_min, board_battery_v, board_battery_pct, checkups, ...plant
+    } = row;
     return {
       ...plant,
+      board: board_id ? {
+        id: board_id,
+        seenAt: board_seen_at,
+        intervalMin: board_interval_min,
+        batteryV: board_battery_v,
+        batteryPct: board_battery_pct,
+      } : null,
       waterEveryDays: water_every_days,
       lastWatered: last_watered,
       createdAt: created_at,
@@ -1317,6 +1339,8 @@ export function createApp({
     if (!error) return;
     if (error.code === '22P02') throw badRequest('Invalid identifier format.');
     if (error.code === '23514' || error.code === '23502') throw badRequest('Invalid field value.');
+    if (error.code === '23505') throw new ApiError(409, 'board_in_use', 'This board is already linked to another plant. Unlink it there first.');
+    if (error.code === '42703') throw new ApiError(500, 'migration_missing', 'Database is missing the board columns. Run the 20261210000000_board_live_readings migration.');
     throw new Error(error.message);
   }
 
@@ -1352,7 +1376,8 @@ export function createApp({
         .eq('user_id', req.user.id).order('created_at');
       checkCloudError(error);
       const plants = data.map(cloudPlant);
-      await Promise.all(plants.filter((plant) => plant.blynkToken).map((plant) => syncCloudPlant(req, plant)));
+      // Plants fed by a WaterMI board get their readings pushed straight into Supabase, so skip Blynk for them.
+      await Promise.all(plants.filter((plant) => plant.blynkToken && !plant.board).map((plant) => syncCloudPlant(req, plant)));
       res.json(plants.map(withSensors));
     });
 
@@ -1403,8 +1428,27 @@ export function createApp({
       if (body.blynkServer !== undefined) {
         changes.blynk_server = validateBlynkServer(text(body.blynkServer, 200));
       }
+      if (body.boardCode !== undefined) {
+        // Link ("WM-A1B2C3-K7Q9X-2PM4D", shown on the board) or unlink ("") a WaterMI board.
+        const raw = text(body.boardCode, 40);
+        if (!raw) {
+          Object.assign(changes, {
+            board_id: null, board_key_hash: null, board_seen_at: null,
+            board_interval_min: null, board_battery_v: null, board_battery_pct: null,
+            sensors: normalizeSensors({}), sensors_updated_at: null,
+          });
+        } else {
+          const board = parseBoardCode(raw);
+          if (!board) throw badRequest('That link code does not look right. It looks like WM-A1B2C3-K7Q9X-2PM4D.');
+          Object.assign(changes, {
+            board_id: board.id,
+            board_key_hash: createHash('sha256').update(board.key).digest('hex'),
+            board_seen_at: null, board_interval_min: null, board_battery_v: null, board_battery_pct: null,
+          });
+        }
+      }
       const updated = Object.keys(changes).length ? await updateCloudPlant(req, plant.id, changes) : plant;
-      if (updated.blynkToken && ('blynk_token' in changes || 'blynk_server' in changes)) {
+      if (updated.blynkToken && !updated.board && ('blynk_token' in changes || 'blynk_server' in changes)) {
         await syncCloudPlant(req, updated, true);
       }
       res.json(withSensors(updated));
@@ -1538,6 +1582,9 @@ export function createApp({
       if (body.blynkServer !== undefined) {
         changes.blynkServer = validateBlynkServer(text(body.blynkServer, 200));
         blynkChanged = true;
+      }
+      if (body.boardCode !== undefined) {
+        throw new ApiError(501, 'board_needs_supabase', 'Linking a WaterMI board needs the Supabase database (production mode).');
       }
       Object.assign(plant, changes);
       store.save();
