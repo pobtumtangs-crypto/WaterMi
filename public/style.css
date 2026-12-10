@@ -841,3 +841,9 @@ details[open] > :not(summary) { animation: wm-rise var(--d-med) var(--ease) both
   dialog, dialog[open] { transform: none; }
   .battery-fill { transition: none; }
 }
+
+/* ---------- UI refresh 2: wiring helpers ---------- */
+.skeleton { display: block; }
+.skeleton-card .sk-lines { min-width: 0; }
+.view-head > div { min-width: 0; }
+.stat .battery-bar { width: 100%; }
