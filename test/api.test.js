@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import vm from 'node:vm';
 import { createApp, SENSOR_UNITS, normalizeSensors, plantFacts, validateBlynkServer, AI_DISCLAIMER } from '../server.js';
-import { createSupabaseFactory } from '../supabase.js';
+import { checkBoardSchema, createSupabaseFactory } from '../supabase.js';
 
 const IMAGE = `data:image/jpeg;base64,${Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0, 0]).toString('base64')}`;
 const history = [{ role: 'user', text: 'Why are my leaves yellow?' }];
@@ -38,6 +38,93 @@ async function start(t, options = {}) {
 
 const events = (sse) =>
   sse.split('\n').filter((l) => l.startsWith('data: ')).map((l) => JSON.parse(l.slice(6)));
+
+test('production board schema check probes the Data API and fails on missing columns or RPC', async () => {
+  let unavailable;
+  const authClient = createSupabaseFactory('https://project.supabase.co', 'public-key', async (input, init) => {
+    const url = new URL(input);
+    if (url.pathname === '/rest/v1/plants') {
+      assert.equal(init.method, 'HEAD');
+      assert.equal(url.searchParams.get('limit'), '0');
+      assert.match(url.searchParams.get('select'), /board_key_hash/);
+      return new Response(null, { status: unavailable === 'columns' ? 400 : 200 });
+    }
+    assert.equal(url.pathname, '/rest/v1/rpc/board_report');
+    assert.deepEqual(JSON.parse(init.body), { p_board_id: null, p_board_key: null });
+    return unavailable === 'rpc'
+      ? Response.json({ code: 'PGRST202' }, { status: 404 }) : Response.json('bad_request');
+  });
+  assert.equal(await checkBoardSchema(authClient), true);
+  unavailable = 'columns';
+  assert.equal(await checkBoardSchema(authClient), false);
+  unavailable = 'rpc';
+  assert.equal(await checkBoardSchema(authClient), false);
+});
+
+test('direct board linking requires ownership, keeps credentials private, and returns fresh readings', async (t) => {
+  const id = '11111111-1111-4111-8111-111111111111';
+  const owner = '22222222-2222-4222-8222-222222222222';
+  const other = '33333333-3333-4333-8333-333333333333';
+  const boardKey = '23456789AB';
+  const boardHash = createHash('sha256').update(boardKey).digest('hex');
+  const row = { id, name: 'Test plant', blynk_token: 'synthetic-blynk', checkups: [], sensors: {} };
+  let updates = 0;
+  let boardColumnError;
+  const authClient = createSupabaseFactory('https://project.supabase.co', 'public-key', async (input, init) => {
+    const url = new URL(input);
+    const userId = new Headers(init.headers).get('authorization') === 'Bearer owner-token' ? owner : other;
+    if (url.pathname === '/auth/v1/user') return Response.json({ id: userId });
+    if (url.pathname === '/rest/v1/revoked_sessions') return Response.json([]);
+    assert.equal(url.pathname, '/rest/v1/plants');
+    assert.equal(url.searchParams.get('user_id'), `eq.${userId}`);
+    assert.doesNotMatch(url.searchParams.get('select'), /board_key_hash/);
+    if (userId !== owner) return Response.json([]);
+    if (boardColumnError) {
+      return Response.json({ code: boardColumnError, message: 'Missing board_id' }, { status: 400 });
+    }
+    if (init.method === 'PATCH') {
+      const changes = JSON.parse(init.body);
+      assert.equal(changes.board_id, 'WM-ABCDEF');
+      assert.equal(changes.board_key_hash, boardHash);
+      assert.doesNotMatch(init.body, new RegExp(boardKey));
+      Object.assign(row, changes);
+      updates++;
+      return Response.json(row);
+    }
+    return Response.json([row]);
+  });
+  const { call } = await start(t, { authClient, fetch: () => assert.fail('Linked boards must not poll Blynk') });
+  const route = `/api/plants/${id}`;
+  const headers = { authorization: 'Bearer owner-token' };
+  const link = { boardCode: 'WM-ABCDEF-23456-789AB' };
+  assert.equal((await call('PATCH', route, link)).status, 401);
+  assert.equal((await call('PATCH', route, link, { authorization: 'Bearer other-token' })).status, 404);
+  assert.equal((await call('PATCH', route, { boardCode: null }, headers)).status, 400);
+  assert.equal((await call('PATCH', route, { boardCode: 'invalid' }, headers)).status, 400);
+  for (const code of ['42703', 'PGRST204']) {
+    boardColumnError = code;
+    const unavailable = await call('PATCH', route, link, headers);
+    assert.equal(unavailable.status, 503);
+    assert.equal(unavailable.body.code, 'board_schema_unavailable');
+    assert.doesNotMatch(unavailable.body.error, /board_id|migration/);
+  }
+  boardColumnError = undefined;
+  const linked = await call('PATCH', route, link, headers);
+  assert.equal(linked.status, 200);
+  assert.equal(linked.body.board.id, 'WM-ABCDEF');
+  assert.equal(updates, 1);
+  assert.equal(linked.body.blynkLinked, true);
+  assert.doesNotMatch(JSON.stringify(linked.body), new RegExp(`${boardKey}|${boardHash}|synthetic-blynk`));
+
+  row.sensors = { temperature: { connected: true, value: 26.5, unit: '°C' } };
+  row.sensors_updated_at = row.board_seen_at = new Date().toISOString();
+  const first = await call('GET', '/api/plants', undefined, headers);
+  assert.equal(first.body[0].sensors.temperature.value, 26.5);
+  row.sensors.temperature.value = 27;
+  const refreshed = await call('GET', '/api/plants', undefined, headers);
+  assert.equal(refreshed.body[0].sensors.temperature.value, 27);
+  assert.doesNotMatch(JSON.stringify(refreshed.body), new RegExp(boardHash));
+});
 
 // A stand-in for Google: records each request and returns a canned response.
 function fakeGemini(respond) {
@@ -1805,5 +1892,6 @@ test('hardened Blynk firmware uses TLS, watchdog, unconditional Blynk.config, an
   document.querySelector('#s-lightpin').dispatchEvent({ type: 'input' });
   assert.equal(downloadBtn.disabled, true);
 });
+
 
 

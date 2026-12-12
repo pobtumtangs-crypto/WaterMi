@@ -6,7 +6,7 @@ import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { cleanSuggestions, plantnetSuggestions } from './plantnet.js';
 import { groqAnalysis } from './groq.js';
-import { createSupabaseFactory } from './supabase.js';
+import { BOARD_PUBLIC_COLUMNS, checkBoardSchema, createSupabaseFactory } from './supabase.js';
 
 const scryptAsync = promisify(scrypt);
 const ROOT = dirname(fileURLToPath(import.meta.url));
@@ -1310,11 +1310,11 @@ export function createApp({
     return plant;
   }
 
-  const plantFields = 'id,name,species,location,notes,water_every_days,last_watered,created_at,sensors,sensors_updated_at,blynk_token,blynk_server,board_id,board_seen_at,board_interval_min,board_battery_v,board_battery_pct,checkups(id,date,photo,note,health_score,status,report)';
+  const plantFields = `id,name,species,location,notes,water_every_days,last_watered,created_at,sensors,sensors_updated_at,blynk_token,blynk_server,${BOARD_PUBLIC_COLUMNS},checkups(id,date,photo,note,health_score,status,report)`;
   function cloudPlant(row) {
     const {
       water_every_days, last_watered, created_at, sensors_updated_at, blynk_token, blynk_server,
-      board_id, board_seen_at, board_interval_min, board_battery_v, board_battery_pct, checkups, ...plant
+      board_id, board_key_hash, board_seen_at, board_interval_min, board_battery_v, board_battery_pct, checkups, ...plant
     } = row;
     return {
       ...plant,
@@ -1340,8 +1340,11 @@ export function createApp({
     if (error.code === '22P02') throw badRequest('Invalid identifier format.');
     if (error.code === '23514' || error.code === '23502') throw badRequest('Invalid field value.');
     if (error.code === '23505') throw new ApiError(409, 'board_in_use', 'This board is already linked to another plant. Unlink it there first.');
-    if (error.code === '42703') throw new ApiError(500, 'migration_missing', 'Database is missing the board columns. Run the 20261210000000_board_live_readings migration.');
-    throw new Error(error.message);
+    if (['42703', 'PGRST204'].includes(error.code) && /\bboard_(?:id|key_hash|seen_at|interval_min|battery_v|battery_pct)\b/i.test(error.message)) {
+      throw new ApiError(503, 'board_schema_unavailable', 'WaterMi board setup is temporarily unavailable. Please try again later.');
+    }
+    const code = /^[A-Z0-9]{5,10}$/.test(error.code ?? '') ? error.code : 'UNKNOWN';
+    throw new Error(`Supabase plant operation failed (${code}).`);
   }
 
   const ownedPlants = (req) => req.db.from('plants');
@@ -1430,7 +1433,10 @@ export function createApp({
       }
       if (body.boardCode !== undefined) {
         // Link ("WM-A1B2C3-K7Q9X-2PM4D", shown on the board) or unlink ("") a WaterMI board.
-        const raw = text(body.boardCode, 40);
+        if (typeof body.boardCode !== 'string' || body.boardCode.length > 40) {
+          throw badRequest('Enter a WaterMi board link code.');
+        }
+        const raw = body.boardCode.trim();
         if (!raw) {
           Object.assign(changes, {
             board_id: null, board_key_hash: null, board_seen_at: null,
@@ -1987,6 +1993,9 @@ if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1]
     if (!authClient || !env.SESSION_SECRET || env.SESSION_SECRET.length < 32 || !publicOrigin || mock) {
       throw new Error('Production requires SUPABASE_URL, SUPABASE_ANON_KEY, SESSION_SECRET (>=32 chars), and PUBLIC_ORIGIN (or RENDER_EXTERNAL_URL), with MOCK_AI disabled.');
     }
+    if (!await checkBoardSchema(authClient).catch(() => false)) {
+      throw new Error('WaterMi board database check failed. Verify the Supabase target, board migrations, Data API grants, and PostgREST schema cache.');
+    }
   }
   const authEnabled = Boolean((mock ? null : authClient) || mock);
   const isLoopback = host === '127.0.0.1' || host === '::1' || host === 'localhost';
@@ -2032,3 +2041,4 @@ if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1]
     if (!mock && !env.GEMINI_API_KEY) console.log('No GEMINI_API_KEY set: analysis and chat will not work yet.');
   });
 }
+
