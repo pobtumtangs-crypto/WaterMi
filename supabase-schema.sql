@@ -66,8 +66,10 @@ BEGIN
   IF NEW.user_id IS DISTINCT FROM OLD.user_id THEN
     RAISE EXCEPTION 'user_id is immutable';
   END IF;
-  IF TG_TABLE_NAME = 'checkups' AND NEW.plant_id IS DISTINCT FROM OLD.plant_id THEN
-    RAISE EXCEPTION 'plant_id is immutable';
+  IF TG_TABLE_SCHEMA = 'public' AND TG_TABLE_NAME = 'checkups' THEN
+    IF NEW.plant_id IS DISTINCT FROM OLD.plant_id THEN
+      RAISE EXCEPTION 'plant_id is immutable';
+    END IF;
   END IF;
   RETURN NEW;
 END;
@@ -339,3 +341,4 @@ ALTER POLICY "Users can revoke their own sessions" ON public.revoked_sessions
   WITH CHECK ((select auth.uid()) = user_id);
 ALTER POLICY "Users can prune their own revoked sessions" ON public.revoked_sessions
   USING ((select auth.uid()) = user_id);
+
